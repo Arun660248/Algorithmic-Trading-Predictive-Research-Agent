@@ -1,0 +1,79 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+steps:
+  # 1. Build the mcp_server Docker image
+  - name: 'gcr.io/cloud-builders/docker'
+    args: [
+      'build',
+      '-t', '$_AR_REGISTRY/mcp-server:$COMMIT_SHA',
+      '-t', '$_AR_REGISTRY/mcp-server:latest',
+      './mcp_server'
+    ]
+
+  # 2. Push the mcp_server Docker image to Artifact Registry
+  - name: 'gcr.io/cloud-builders/docker'
+    args: ['push', '--all-tags', '$_AR_REGISTRY/mcp-server']
+
+  # 3. Deploy the mcp_server as a Google Cloud Run service (running as SSE)
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    entrypoint: 'gcloud'
+    args: [
+      'run', 'deploy', 'mcp-server',
+      '--image', '$_AR_REGISTRY/mcp-server:$COMMIT_SHA',
+      '--region', '$LOCATION',
+      '--platform', 'managed',
+      '--allow-unauthenticated'
+    ]
+
+  # 3b. Ensure the fresh frontend directory is copied to the orchestrator build context
+  - name: 'ubuntu'
+    args: ['cp', '-r', 'frontend', 'predictive-research-agent/']
+
+  # 4. Build the orchestrator Docker image
+  - name: 'gcr.io/cloud-builders/docker'
+    args: [
+      'build',
+      '-t', '$_AR_REGISTRY/quant-orchestrator:$COMMIT_SHA',
+      '-t', '$_AR_REGISTRY/quant-orchestrator:latest',
+      './predictive-research-agent'
+    ]
+
+  # 5. Push the orchestrator Docker image to Artifact Registry
+  - name: 'gcr.io/cloud-builders/docker'
+    args: ['push', '--all-tags', '$_AR_REGISTRY/quant-orchestrator']
+
+  # 6. Deploy the orchestrator to Cloud Run, fetching the mcp-server URL and injecting it as MCP_SERVER_URL
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        # Fetch the deployed mcp-server service URL from this deployment and append /sse
+        MCP_URL=$$(gcloud run services describe mcp-server --region $LOCATION --format="value(status.url)")/sse
+        echo "Successfully resolved MCP server URL: $$MCP_URL"
+        gcloud run deploy quant-orchestrator \
+          --image $_AR_REGISTRY/quant-orchestrator:$COMMIT_SHA \
+          --region $LOCATION \
+          --platform managed \
+          --allow-unauthenticated \
+          --set-env-vars MCP_SERVER_URL=$$MCP_URL
+
+images:
+  - '$_AR_REGISTRY/mcp-server:$COMMIT_SHA'
+  - '$_AR_REGISTRY/quant-orchestrator:$COMMIT_SHA'
+
+substitutions:
+  # Replace 'quant-trading' with the name of your Artifact Registry repository
+  _AR_REGISTRY: 'us-central1-docker.pkg.dev/$PROJECT_ID/quant-trading'

@@ -1,0 +1,37 @@
+services:
+  mcp_server:
+    build:
+      context: ./mcp_server
+      dockerfile: Dockerfile
+    container_name: mcp_server
+    # Run the server on port 5001 to avoid common port conflicts
+    environment:
+      - PORT=5001
+    ports:
+      - "5001:5001"
+    restart: unless-stopped
+
+  orchestrator:
+    build:
+      context: ./predictive-research-agent
+      dockerfile: Dockerfile
+    container_name: orchestrator
+    depends_on:
+      - mcp_server
+    ports:
+      - "80:8080"
+    environment:
+      # Inject SSE endpoint of the mcp_server using internal container networking
+      - MCP_SERVER_URL=http://mcp_server:5001/sse
+      # Pass through the API keys and Cloud credentials from the host environment
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GOOGLE_APPLICATION_CREDENTIALS=${GOOGLE_APPLICATION_CREDENTIALS:-}
+      - GOOGLE_CLOUD_PROJECT=${GOOGLE_CLOUD_PROJECT:-}
+      - GOOGLE_CLOUD_LOCATION=${GOOGLE_CLOUD_LOCATION:-global}
+    volumes:
+      # Mount SQLite state database so it persists across container restarts
+      - ./predictive-research-agent/session.db:/app/session.db
+      # Support GCP ADC by mounting local credentials if using standard Google Cloud SDK auth on host
+      - ${HOME:-/root}/.config/gcloud:/home/agent/.config/gcloud:ro
+    restart: unless-stopped
+

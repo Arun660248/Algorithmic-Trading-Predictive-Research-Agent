@@ -1,0 +1,695 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lead Quant Orchestrator UI</title>
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Marked.js for Markdown parsing -->
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <!-- DOMPurify for secure HTML rendering -->
+  <script src="https://cdn.jsdelivr.net/npm/dompurify/dist/purify.min.js"></script>
+  
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            terminal: {
+              black: '#07090e',
+              dark: '#0c0f17',
+              gray: '#1e293b',
+              accent: '#10b981', /* Emerald */
+              neon: '#06b6d4', /* Cyan */
+              light: '#f8fafc',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  
+  <style>
+    /* Custom Scrollbar for Terminal aesthetic */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0c0f17;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #1e293b;
+      border-radius: 3px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #334155;
+    }
+
+    /* Terminal Cursor blinking */
+    @keyframes blink {
+      50% { opacity: 0; }
+    }
+    .terminal-cursor {
+      display: inline-block;
+      width: 8px;
+      height: 15px;
+      background-color: #10b981;
+      animation: blink 1s step-end infinite;
+      vertical-align: middle;
+      margin-left: 4px;
+    }
+
+    /* Glowing borders */
+    .glow-border-emerald {
+      box-shadow: 0 0 15px rgba(16, 185, 129, 0.15);
+    }
+    .glow-border-cyan {
+      box-shadow: 0 0 15px rgba(6, 180, 212, 0.15);
+    }
+    .glow-border-emerald-focus:focus-within {
+      box-shadow: 0 0 20px rgba(16, 185, 129, 0.35);
+      border-color: #10b981;
+    }
+
+    /* Pulse active processing state */
+    @keyframes subtle-pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.85; transform: scale(0.995); }
+    }
+    .pulse-processing {
+      animation: subtle-pulse 2s infinite ease-in-out;
+    }
+
+    /* Markdown styling overrides inside the report card */
+    .markdown-body h1 {
+      color: #06b6d4;
+      font-size: 1.5rem;
+      font-weight: 700;
+      border-bottom: 1px solid #1e293b;
+      padding-bottom: 0.5rem;
+      margin-top: 1.5rem;
+      margin-bottom: 1rem;
+    }
+    .markdown-body h2 {
+      color: #10b981;
+      font-size: 1.25rem;
+      font-weight: 600;
+      margin-top: 1.25rem;
+      margin-bottom: 0.75rem;
+    }
+    .markdown-body h3 {
+      color: #f8fafc;
+      font-size: 1.1rem;
+      font-weight: 600;
+      margin-top: 1rem;
+      margin-bottom: 0.5rem;
+    }
+    .markdown-body p {
+      margin-bottom: 0.75rem;
+      line-height: 1.6;
+      color: #cbd5e1;
+    }
+    .markdown-body ul, .markdown-body ol {
+      margin-bottom: 1rem;
+      padding-left: 1.5rem;
+      list-style-type: square;
+      color: #cbd5e1;
+    }
+    .markdown-body li {
+      margin-bottom: 0.25rem;
+    }
+    .markdown-body strong {
+      color: #10b981;
+      font-weight: 600;
+    }
+    .markdown-body pre {
+      background-color: #07090e;
+      border: 1px solid #1e293b;
+      border-radius: 0.375rem;
+      padding: 0.75rem;
+      overflow-x: auto;
+      margin-bottom: 1rem;
+    }
+    .markdown-body code {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.875rem;
+      color: #06b6d4;
+    }
+    .markdown-body pre code {
+      color: #cbd5e1;
+    }
+  </style>
+</head>
+<body class="bg-[#07090e] text-slate-100 font-sans min-h-screen flex flex-col antialiased selection:bg-terminal-accent/30 selection:text-white">
+
+  <!-- Top Navigation / Header -->
+  <header class="border-b border-slate-900 bg-[#0c0f17]/90 backdrop-blur-md sticky top-0 z-40 px-6 py-4 flex items-center justify-between">
+    <div class="flex items-center space-x-3">
+      <!-- Cyberpunk logo icon -->
+      <div class="w-8 h-8 rounded-lg bg-gradient-to-tr from-terminal-accent to-terminal-neon flex items-center justify-center glow-border-emerald">
+        <span class="font-mono font-bold text-terminal-black text-sm">LQ</span>
+      </div>
+      <div>
+        <h1 class="font-mono text-base font-bold tracking-wider text-slate-200">LEAD QUANT ORCHESTRATOR</h1>
+        <p class="text-xs text-slate-500 font-medium">ADK Multi-Agent Execution Platform</p>
+      </div>
+    </div>
+    
+    <div class="flex items-center space-x-6">
+      <!-- Status Badge -->
+      <div class="flex items-center space-x-2">
+        <span id="connection-indicator" class="w-2.5 h-2.5 rounded-full bg-slate-600 inline-block animate-pulse"></span>
+        <span id="connection-status-text" class="text-xs font-mono text-slate-400">CHECKING BACKEND...</span>
+      </div>
+      
+      <!-- Settings Panel Toggle -->
+      <button id="toggle-settings-btn" class="p-1.5 rounded bg-slate-950 border border-slate-800 hover:border-slate-700 transition duration-200 text-slate-400 hover:text-slate-200">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-4.5 w-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="flex-grow p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 max-w-7xl w-full mx-auto">
+    
+    <!-- Left Sidebar: Controls & Settings -->
+    <section class="lg:col-span-4 flex flex-col space-y-6">
+      
+      <!-- API Settings Card (Initially Hidden) -->
+      <div id="settings-card" class="hidden bg-[#0c0f17] border border-slate-800 rounded-xl p-5 glow-border-cyan transition-all duration-300">
+        <h3 class="font-mono text-xs font-bold text-terminal-neon tracking-wider uppercase mb-3 flex items-center justify-between">
+          <span>Backend Configuration</span>
+          <button id="close-settings-btn" class="text-slate-500 hover:text-slate-300">&times;</button>
+        </h3>
+        <div class="space-y-4">
+          <div>
+            <label class="block text-xs font-mono text-slate-400 mb-1.5" for="api-url-input">API Server Base URL</label>
+            <input type="text" id="api-url-input" class="w-full bg-[#07090e] border border-slate-800 rounded px-3 py-1.5 text-sm font-mono text-slate-200 focus:outline-none focus:border-terminal-neon transition duration-200" placeholder="http://127.0.0.1:8080">
+          </div>
+          <div>
+            <label class="block text-xs font-mono text-slate-400 mb-1.5" for="app-name-input">Application ID</label>
+            <input type="text" id="app-name-input" class="w-full bg-[#07090e] border border-slate-800 rounded px-3 py-1.5 text-sm font-mono text-slate-200 focus:outline-none focus:border-terminal-neon transition duration-200" placeholder="app">
+          </div>
+          <button id="save-settings-btn" class="w-full bg-slate-950 hover:bg-slate-900 border border-slate-800 text-xs font-mono text-terminal-neon py-2 rounded transition duration-200">
+            APPLY CONFIG
+          </button>
+        </div>
+      </div>
+      
+      <!-- Input Controls Card -->
+      <div class="bg-[#0c0f17]/60 border border-slate-900 rounded-xl p-6 flex flex-col space-y-5">
+        <div class="border-b border-slate-900 pb-3">
+          <h2 class="font-mono text-xs font-bold text-terminal-accent tracking-wider uppercase">Research Parameters</h2>
+          <p class="text-xs text-slate-400 mt-1">Submit parameters for automated statistical forecasting.</p>
+        </div>
+
+        <form id="quant-form" class="space-y-5">
+          <!-- Ticker Input -->
+          <div>
+            <label class="block text-xs font-mono text-slate-400 mb-2 uppercase tracking-wide" for="ticker">Stock Ticker</label>
+            <div class="relative rounded-lg border border-slate-800 bg-slate-950 focus-within:border-terminal-accent transition duration-300 px-3.5 py-2.5 flex items-center">
+              <span class="font-mono text-slate-600 text-sm mr-2 select-none">$</span>
+              <input type="text" id="ticker" name="ticker" required 
+                     class="bg-transparent text-slate-100 font-mono text-sm tracking-wider placeholder-slate-700 w-full focus:outline-none uppercase" 
+                     placeholder="e.g. NVDA, AAPL" value="NVDA">
+            </div>
+          </div>
+
+          <!-- Forecast Horizon Input -->
+          <div>
+            <label class="block text-xs font-mono text-slate-400 mb-2 uppercase tracking-wide" for="horizon">Forecast Horizon</label>
+            <div class="relative rounded-lg border border-slate-800 bg-slate-950 focus-within:border-terminal-accent transition duration-300 px-3.5 py-2">
+              <select id="horizon" name="horizon" 
+                      class="bg-transparent text-slate-100 font-mono text-sm tracking-wide w-full focus:outline-none appearance-none cursor-pointer pr-8 py-1.5">
+                <option value="3" class="bg-[#0c0f17] text-slate-100">3-Day Statistics</option>
+                <option value="5" selected class="bg-[#0c0f17] text-slate-100">5-Day Statistics (Recommended)</option>
+                <option value="10" class="bg-[#0c0f17] text-slate-100">10-Day Statistics</option>
+                <option value="15" class="bg-[#0c0f17] text-slate-100">15-Day Statistics</option>
+              </select>
+              <!-- Select custom caret -->
+              <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3.5 text-slate-500">
+                <svg class="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
+                  <path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/>
+                </svg>
+              </div>
+            </div>
+          </div>
+
+          <!-- Action Button -->
+          <button type="submit" id="run-btn" 
+                  class="w-full bg-gradient-to-r from-terminal-accent/90 to-terminal-accent text-terminal-black font-mono font-bold text-xs uppercase tracking-widest py-3.5 rounded-lg hover:from-terminal-accent hover:to-emerald-400 transition duration-300 shadow-lg shadow-terminal-accent/10 hover:shadow-terminal-accent/20 cursor-pointer flex items-center justify-center space-x-2">
+            <span>RUN PREDICTIVE RUN</span>
+          </button>
+        </form>
+      </div>
+      
+      <!-- Live Step Console Card -->
+      <div class="bg-[#0c0f17]/40 border border-slate-900 rounded-xl p-5 flex-grow flex flex-col min-h-[220px]">
+        <h3 class="font-mono text-xs font-bold text-slate-400 mb-3 tracking-wider uppercase flex items-center justify-between border-b border-slate-900 pb-2">
+          <span>Agent Diagnostics</span>
+          <span class="w-1.5 h-1.5 rounded-full bg-terminal-accent inline-block"></span>
+        </h3>
+        <div id="diagnostics-log" class="flex-grow overflow-y-auto text-[11px] font-mono space-y-2 text-slate-500 max-h-[280px]">
+          <div class="text-slate-600">[SYSTEM] Terminal initialized. Waiting for input.</div>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- Right Area: Single Elegant Report Card -->
+    <section class="lg:col-span-8 flex flex-col h-full min-h-[500px]">
+      <div id="report-card" class="bg-[#0c0f17]/80 border border-slate-900 rounded-2xl flex flex-col flex-grow transition-all duration-300 glow-border-emerald overflow-hidden">
+        
+        <!-- Card Header -->
+        <div class="px-6 py-4.5 bg-[#0c0f17] border-b border-slate-900/60 flex items-center justify-between">
+          <div class="flex items-center space-x-2.5">
+            <div id="report-pulse-dot" class="w-2.5 h-2.5 rounded-full bg-slate-600 inline-block"></div>
+            <h2 id="report-title" class="font-mono text-xs font-bold tracking-wider uppercase text-slate-400">
+              No Forecast Pending
+            </h2>
+          </div>
+          
+          <div class="flex items-center space-x-2">
+            <span class="text-[10px] font-mono bg-slate-950 border border-slate-800 text-slate-400 px-2 py-0.5 rounded uppercase">
+              Doc Layer
+            </span>
+          </div>
+        </div>
+
+        <!-- Card Body (Dynamic Content) -->
+        <div id="report-content-container" class="flex-grow p-8 overflow-y-auto min-h-[400px] flex flex-col">
+          
+          <!-- Idle Slate -->
+          <div id="report-idle" class="flex-grow flex flex-col items-center justify-center text-center p-6 my-auto">
+            <div class="w-12 h-12 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-center text-slate-600 mb-4 font-mono text-lg font-bold">
+              ?
+            </div>
+            <h3 class="text-sm font-semibold text-slate-300">Awaiting Quantitative Parameters</h3>
+            <p class="text-xs text-slate-500 mt-2 max-w-sm">
+              Select a ticker symbol and forecast horizon in the left control panel, then trigger the statistical engine.
+            </p>
+          </div>
+
+          <!-- Loading State -->
+          <div id="report-loading" class="hidden flex-grow flex flex-col items-center justify-center text-center p-6 my-auto">
+            <!-- Pulsing/spinning ring visual loader -->
+            <div class="relative w-16 h-16 flex items-center justify-center mb-6">
+              <div class="absolute inset-0 rounded-full border-2 border-slate-800"></div>
+              <div class="absolute inset-0 rounded-full border-t-2 border-r-2 border-terminal-accent animate-spin"></div>
+              <div class="w-6 h-6 rounded-lg bg-terminal-accent/15 animate-ping"></div>
+            </div>
+            <h3 class="text-sm font-semibold text-slate-300 tracking-wide font-mono uppercase">Computing ARIMA Forecasting...</h3>
+            <p id="loading-subtext" class="text-xs text-slate-500 mt-2 max-w-sm font-mono">
+              Connecting with Quant agent model...
+            </p>
+          </div>
+
+          <!-- Dynamic Output Container -->
+          <div id="report-output" class="hidden markdown-body flex-grow">
+            <!-- Populated dynamically via JS -->
+          </div>
+          
+        </div>
+        
+        <!-- Card Footer -->
+        <div class="px-6 py-3.5 bg-[#0c0f17]/40 border-t border-slate-900/60 flex items-center justify-between text-[10px] font-mono text-slate-500">
+          <span id="session-display">Session: None</span>
+          <span id="elapsed-display">Status: Idle</span>
+        </div>
+
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Global script for UI and streaming logic -->
+  <script>
+    // State management
+    const state = {
+      backendUrl: localStorage.getItem('adk_backend_url') || (window.location.origin && window.location.origin !== 'null' && window.location.origin !== 'file://' ? window.location.origin : 'http://127.0.0.1:8080'),
+      appName: localStorage.getItem('adk_app_name') || 'app',
+      currentSessionId: null,
+      isAnalyzing: false,
+      diagnosticsCount: 0
+    };
+
+    // DOM Elements
+    const elements = {
+      quantForm: document.getElementById('quant-form'),
+      tickerInput: document.getElementById('ticker'),
+      horizonInput: document.getElementById('horizon'),
+      runBtn: document.getElementById('run-btn'),
+      connectionIndicator: document.getElementById('connection-indicator'),
+      connectionStatusText: document.getElementById('connection-status-text'),
+      diagnosticsLog: document.getElementById('diagnostics-log'),
+      reportCard: document.getElementById('report-card'),
+      reportPulseDot: document.getElementById('report-pulse-dot'),
+      reportTitle: document.getElementById('report-title'),
+      reportContentContainer: document.getElementById('report-content-container'),
+      reportIdle: document.getElementById('report-idle'),
+      reportLoading: document.getElementById('report-loading'),
+      reportOutput: document.getElementById('report-output'),
+      loadingSubtext: document.getElementById('loading-subtext'),
+      sessionDisplay: document.getElementById('session-display'),
+      elapsedDisplay: document.getElementById('elapsed-display'),
+      toggleSettingsBtn: document.getElementById('toggle-settings-btn'),
+      closeSettingsBtn: document.getElementById('close-settings-btn'),
+      settingsCard: document.getElementById('settings-card'),
+      apiUrlInput: document.getElementById('api-url-input'),
+      appNameInput: document.getElementById('app-name-input'),
+      saveSettingsBtn: document.getElementById('save-settings-btn')
+    };
+
+    // Initialize UI
+    function init() {
+      // Set input values from current state
+      elements.apiUrlInput.value = state.backendUrl;
+      elements.appNameInput.value = state.appName;
+      
+      // Auto-validate ticker format (uppercase)
+      elements.tickerInput.addEventListener('input', (e) => {
+        e.target.value = e.target.value.toUpperCase();
+      });
+
+      // Settings panel toggles
+      elements.toggleSettingsBtn.addEventListener('click', () => {
+        elements.settingsCard.classList.toggle('hidden');
+      });
+      elements.closeSettingsBtn.addEventListener('click', () => {
+        elements.settingsCard.classList.add('hidden');
+      });
+
+      elements.saveSettingsBtn.addEventListener('click', () => {
+        const inputUrl = elements.apiUrlInput.value.trim().replace(/\/$/, "");
+        const inputApp = elements.appNameInput.value.trim();
+        if (inputUrl) {
+          state.backendUrl = inputUrl;
+          localStorage.setItem('adk_backend_url', inputUrl);
+        }
+        if (inputApp) {
+          state.appName = inputApp;
+          localStorage.setItem('adk_app_name', inputApp);
+        }
+        elements.settingsCard.classList.add('hidden');
+        logDiag(`[SYSTEM] Config updated. Backend: ${state.backendUrl}, App: ${state.appName}`);
+        checkBackendHealth();
+      });
+
+      // Form submission
+      elements.quantForm.addEventListener('submit', handleFormSubmit);
+
+      // Perform health check
+      checkBackendHealth();
+      // Periodically check health (every 10 seconds)
+      setInterval(checkBackendHealth, 10000);
+    }
+
+    // Diagnostics Logger helper
+    function logDiag(text, type = 'system') {
+      const colors = {
+        system: 'text-slate-500',
+        tool: 'text-terminal-neon',
+        result: 'text-terminal-accent',
+        error: 'text-red-500 font-semibold'
+      };
+      
+      const p = document.createElement('div');
+      p.className = `${colors[type] || 'text-slate-400'} leading-relaxed border-l border-slate-900 pl-2 py-0.5`;
+      const time = new Date().toLocaleTimeString();
+      p.innerText = `[${time}] ${text}`;
+      
+      elements.diagnosticsLog.appendChild(p);
+      elements.diagnosticsLog.scrollTop = elements.diagnosticsLog.scrollHeight;
+    }
+
+    // Health check endpoint
+    async function checkBackendHealth() {
+      try {
+        const response = await fetch(`${state.backendUrl}/health`, { mode: 'cors' });
+        if (response.ok) {
+          elements.connectionIndicator.className = "w-2.5 h-2.5 rounded-full bg-terminal-accent inline-block shadow-[0_0_10px_rgba(16,185,129,0.5)]";
+          elements.connectionStatusText.innerText = "BACKEND CONNECTED";
+          elements.connectionStatusText.className = "text-xs font-mono text-terminal-accent";
+          return true;
+        }
+      } catch (err) {
+        // Fallback or retry
+      }
+      elements.connectionIndicator.className = "w-2.5 h-2.5 rounded-full bg-red-500 inline-block animate-pulse shadow-[0_0_10px_rgba(239,68,68,0.5)]";
+      elements.connectionStatusText.innerText = "BACKEND DISCONNECTED";
+      elements.connectionStatusText.className = "text-xs font-mono text-red-500";
+      return false;
+    }
+
+    // Generate unique session ID
+    function generateSessionId() {
+      return 'session-' + Math.random().toString(36).substring(2, 11).toUpperCase();
+    }
+
+    // Main Submit Handler
+    async function handleFormSubmit(e) {
+      e.preventDefault();
+      if (state.isAnalyzing) return;
+
+      const ticker = elements.tickerInput.value.trim().toUpperCase();
+      const horizon = elements.horizonInput.value;
+
+      if (!ticker) return;
+
+      setAnalyzingState(true);
+      
+      logDiag(`[SYSTEM] Starting quant analysis sequence for ticker: $${ticker}`);
+      
+      // 1. Ensure backend is available
+      const isHealthy = await checkBackendHealth();
+      if (!isHealthy) {
+        logDiag(`[ERROR] Backend connection failed at ${state.backendUrl}`, 'error');
+        setAnalyzingState(false);
+        return;
+      }
+
+      // 2. Session Initialization
+      state.currentSessionId = generateSessionId();
+      elements.sessionDisplay.innerText = `Session: ${state.currentSessionId}`;
+      logDiag(`[SYSTEM] Initializing sandbox session: ${state.currentSessionId}`);
+      
+      try {
+        const sessionUrl = `${state.backendUrl}/apps/${state.appName}/users/user/sessions`;
+        logDiag(`[SYSTEM] Requesting POST ${sessionUrl}`);
+        
+        const sessionResponse = await fetch(sessionUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            sessionId: state.currentSessionId
+          }),
+          mode: 'cors'
+        });
+
+        if (!sessionResponse.ok) {
+          const errText = await sessionResponse.text();
+          throw new Error(`Session creation failed: ${errText}`);
+        }
+
+        const sessionData = await sessionResponse.json();
+        logDiag(`[SYSTEM] Session database lock established for ID: ${sessionData.id}`, 'result');
+      } catch (err) {
+        logDiag(`[ERROR] Session initialize step failed: ${err.message}`, 'error');
+        setAnalyzingState(false);
+        return;
+      }
+
+      // 3. SSE Stream Connection
+      elements.loadingSubtext.innerText = "Connecting agent stream pipelines...";
+      
+      try {
+        const sseUrl = `${state.backendUrl}/run_sse`;
+        logDiag(`[SYSTEM] Initiating Server-Sent Events stream from /run_sse`);
+        
+        // Define prompt structure
+        const prompt = `I need a quantitative analysis on ${ticker}. Fetch the last 30 days of historical data, run a ${horizon}-day ARIMA forecast on the closing prices, and provide a mathematical executive summary of the projected trend.`;
+        
+        const runRequestPayload = {
+          appName: state.appName,
+          userId: 'user',
+          sessionId: state.currentSessionId,
+          streaming: true,
+          newMessage: {
+            role: 'user',
+            parts: [
+              {
+                text: prompt
+              }
+            ]
+          }
+        };
+
+        const runResponse = await fetch(sseUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify(runRequestPayload),
+          mode: 'cors'
+        });
+
+        if (!runResponse.ok) {
+          const errText = await runResponse.text();
+          throw new Error(`Analysis run failed: ${errText}`);
+        }
+
+        logDiag(`[SYSTEM] Stream established. Processing quantitative computations...`, 'result');
+        
+        // 4. Stream consumption
+        const reader = runResponse.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+        let accumulatedMarkdown = '';
+        
+        elements.reportLoading.classList.add('hidden');
+        elements.reportOutput.classList.remove('hidden');
+        elements.reportOutput.innerHTML = `<span class="font-mono text-xs text-terminal-accent tracking-widest uppercase">Stream Active</span><span class="terminal-cursor"></span>`;
+        elements.reportTitle.innerText = `Streaming: $${ticker} (${horizon}D Horizon)`;
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n\n');
+          buffer = lines.pop(); // Hold onto partial line
+          
+          for (const line of lines) {
+            const trimmedLine = line.trim();
+            if (!trimmedLine) continue;
+            
+            if (trimmedLine.startsWith('data: ')) {
+              const rawData = trimmedLine.slice(6).trim();
+              if (!rawData) continue;
+              
+              let event;
+              try {
+                event = JSON.parse(rawData);
+              } catch (parseErr) {
+                console.error("Raw event JSON parse failure for data:", rawData, parseErr);
+                continue;
+              }
+
+              if (event.error) {
+                const errorMsg = typeof event.error === 'object' ? JSON.stringify(event.error) : event.error;
+                logDiag(`[ERROR] Agent error: ${errorMsg}`, 'error');
+                console.error("Agent returned error:", event.error);
+                throw new Error(errorMsg);
+              }
+
+              // Track tool/agent logic inside the diagnostic console
+              if (event.content && event.content.parts) {
+                for (const part of event.content.parts) {
+                  // Check for function calls (tool starts)
+                  if (part.functionCall) {
+                    const fc = part.functionCall;
+                    logDiag(`[TOOL] Calling ${fc.name} with args: ${JSON.stringify(fc.args)}`, 'tool');
+                    elements.loadingSubtext.innerText = `Executing: ${fc.name}...`;
+                  }
+                  // Check for function responses (tool finishes)
+                  else if (part.functionResponse) {
+                    const fr = part.functionResponse;
+                    logDiag(`[TOOL] ${fr.name} response returned (ID: ${fr.id})`, 'result');
+                  }
+                  // Check for streaming text chunks
+                  else if (part.text) {
+                    accumulatedMarkdown += part.text;
+                    
+                    // Convert accumulated Markdown to sanitized HTML
+                    const parsedHtml = DOMPurify.sanitize(marked.parse(accumulatedMarkdown));
+                    elements.reportOutput.innerHTML = parsedHtml + `<span class="terminal-cursor"></span>`;
+                    elements.reportOutput.scrollTop = elements.reportOutput.scrollHeight;
+                  }
+                }
+              }
+            }
+          }
+        }
+        
+        // Finalize presentation
+        logDiag(`[SYSTEM] Calculation sequence completed. Closing stream channels.`, 'result');
+        
+        // Strip trailing terminal cursor since streaming finished
+        const parsedHtml = DOMPurify.sanitize(marked.parse(accumulatedMarkdown));
+        elements.reportOutput.innerHTML = parsedHtml;
+        
+        setAnalyzingState(false);
+        elements.reportTitle.innerText = `Final mathematical report: $${ticker}`;
+        elements.reportPulseDot.className = "w-2.5 h-2.5 rounded-full bg-terminal-accent inline-block";
+        elements.elapsedDisplay.innerText = "Status: Completed";
+      } catch (err) {
+        console.error("Stream pipeline execution failed:", err);
+        logDiag(`[ERROR] Stream pipeline error: ${err.message}`, 'error');
+        
+        // Hide loading and show error block in report card
+        elements.reportLoading.classList.add('hidden');
+        elements.reportOutput.classList.remove('hidden');
+        
+        elements.reportOutput.innerHTML = `
+          <div class="bg-red-500/10 border border-red-500/30 rounded-lg p-4 font-mono text-sm text-red-400 my-4 shadow-lg shadow-red-500/5">
+            <div class="flex items-center space-x-2 mb-2">
+              <svg class="w-5 h-5 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+              <span class="font-semibold tracking-wide uppercase">Pipeline Execution Error</span>
+            </div>
+            <p class="leading-relaxed whitespace-pre-wrap">${DOMPurify.sanitize(err.message || err)}</p>
+          </div>
+        `;
+        
+        setAnalyzingState(false);
+        elements.reportTitle.innerText = "Execution Failed";
+        elements.reportPulseDot.className = "w-2.5 h-2.5 rounded-full bg-red-500 inline-block shadow-[0_0_10px_rgba(239,68,68,0.5)]";
+        elements.elapsedDisplay.innerText = "Status: Failed";
+      }
+    }
+
+    // Set UI state between analyzing and idle
+    function setAnalyzingState(isAnalyzing) {
+      state.isAnalyzing = isAnalyzing;
+      
+      if (isAnalyzing) {
+        elements.runBtn.disabled = true;
+        elements.runBtn.classList.add('opacity-50', 'cursor-not-allowed');
+        elements.runBtn.querySelector('span').innerText = 'ANALYSIS IN PROGRESS...';
+        
+        // Hide initial states
+        elements.reportIdle.classList.add('hidden');
+        elements.reportOutput.classList.add('hidden');
+        elements.reportLoading.classList.remove('hidden');
+        
+        elements.reportPulseDot.className = "w-2.5 h-2.5 rounded-full bg-terminal-neon inline-block animate-ping";
+        elements.reportTitle.innerText = "INITIALIZING MODEL STATS...";
+        elements.elapsedDisplay.innerText = "Status: Executing";
+        elements.reportCard.classList.add('pulse-processing');
+      } else {
+        elements.runBtn.disabled = false;
+        elements.runBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+        elements.runBtn.querySelector('span').innerText = 'RUN PREDICTIVE RUN';
+        elements.reportCard.classList.remove('pulse-processing');
+      }
+    }
+
+    // Initialize layout on window load
+    window.addEventListener('DOMContentLoaded', init);
+  </script>
+</body>
+</html>
