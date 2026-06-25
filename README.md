@@ -67,6 +67,13 @@ cd predictive-research-agent
 uv run pytest tests/integration/test_guardrails.py
 ```
 
+### Resilient Model Fallback Mechanism
+To neutralize `503 Service Unavailable` or rate-limiting errors (often occurring during high demand or quota restrictions on the primary model), the orchestrator incorporates a custom `ResilientGemini` model layer:
+- **Primary Invocation**: The agent attempts to fulfill the user request using the primary high-performance model (`gemini-2.5-flash`).
+- **Graceful Catch**: If the primary model fails or returns a 503 error, the system catches the exception and logs a warning: `Primary model busy, switching to fallback...`.
+- **Transparent Re-routing**: It copies the request metadata and re-routes the invocation immediately using the stable fallback model `gemini-1.5-flash`.
+- **Seamless UX**: The fallback happens transparently in the background, ensuring that the user's dashboard still displays their quantitative charts and forecasts without displaying raw API errors.
+
 ---
 
 ## 🚀 AWS EC2 Deployment Guide

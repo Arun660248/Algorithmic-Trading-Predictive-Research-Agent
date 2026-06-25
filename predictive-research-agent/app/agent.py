@@ -125,7 +125,156 @@ mcp_toolset = McpToolset(
 )
 
 
+import copy
+import logging
+from typing import AsyncGenerator
+from google.adk.models.llm_request import LlmRequest
+from google.adk.models.llm_response import LlmResponse
 from google.adk.sessions.sqlite_session_service import SqliteSessionService
+
+logger = logging.getLogger("quant_agent.resilient_gemini")
+
+from google.genai import Client
+
+def validate_gemini_api_key() -> str:
+    key = os.environ.get("GEMINI_API_KEY")
+    if not key or not isinstance(key, str) or not key.strip():
+        raise RuntimeError("API Key is missing inside Docker!")
+    return key.strip()
+
+@property
+def patched_api_client(self) -> Client:
+    if not hasattr(self, "_cached_api_client"):
+        from google.genai import Client
+        api_key = validate_gemini_api_key()
+        last_four = api_key[-4:] if len(api_key) >= 4 else api_key
+        print(f"Connecting to AI Studio with API Key ending in: {last_four}", flush=True)
+        kwargs = {
+            'vertexai': False,
+            'api_key': api_key,
+            'http_options': types.HttpOptions(
+                headers=self._tracking_headers(),
+                retry_options=self.retry_options,
+                base_url=self.base_url,
+            )
+        }
+        self._cached_api_client = Client(**kwargs)
+    return self._cached_api_client
+
+@property
+def patched_live_api_client(self) -> Client:
+    if not hasattr(self, "_cached_live_api_client"):
+        from google.genai import Client
+        api_key = validate_gemini_api_key()
+        last_four = api_key[-4:] if len(api_key) >= 4 else api_key
+        print(f"Connecting to AI Studio with API Key ending in: {last_four}", flush=True)
+        kwargs = {
+            'vertexai': False,
+            'api_key': api_key,
+            'http_options': types.HttpOptions(
+                headers=self._tracking_headers(),
+                api_version=self._live_api_version,
+                base_url=self.base_url,
+            )
+        }
+        self._cached_live_api_client = Client(**kwargs)
+    return self._cached_live_api_client
+
+def is_retryable_exception(e):
+    from google.genai.errors import APIError
+    if isinstance(e, APIError) and e.code in (429, 503):
+        return True
+    err_str = str(e).upper()
+    if "429" in err_str or "503" in err_str or "RESOURCE_EXHAUSTED" in err_str or "UNAVAILABLE" in err_str:
+        return True
+    return False
+
+async def patched_generate_content_async(
+    self, llm_request: LlmRequest, stream: bool = False
+) -> AsyncGenerator[LlmResponse, None]:
+    # Failsafe check before attempting to call the API
+    api_key = validate_gemini_api_key()
+    
+    # Multi-tiered fallback chain to avoid free-tier rate limits and 503 errors.
+    models_to_try = [
+        llm_request.model,
+        "gemini-2.5-flash",
+        "gemini-1.5-flash",
+        "gemini-1.5-flash-8b",
+        "gemini-3.1-flash-lite",
+    ]
+    seen = set()
+    models_to_try = [m for m in models_to_try if m is not None and not (m in seen or seen.add(m))]
+    
+    from tenacity import AsyncRetrying, stop_after_attempt, wait_exponential, retry_if_exception
+    import copy
+    
+    last_exception = None
+    
+    for model_name in models_to_try:
+        fallback_request = copy.copy(llm_request)
+        fallback_request.model = model_name
+        
+        async def call_and_collect():
+            current_key = validate_gemini_api_key()
+            last_four = current_key[-4:] if len(current_key) >= 4 else current_key
+            print(f"Connecting to AI Studio with API Key ending in: {last_four}", flush=True)
+            
+            collected = []
+            async for response in self._original_generate_content_async(fallback_request, stream):
+                collected.append(response)
+            return collected
+
+        # Tenacity retry configuration: wait 3 seconds, scale up exponentially, try up to 4 times
+        retrier = AsyncRetrying(
+            stop=stop_after_attempt(4),
+            wait=wait_exponential(multiplier=3, min=3),
+            retry=retry_if_exception(is_retryable_exception),
+            reraise=True
+        )
+        
+        try:
+            print(f"[DIAGNOSTIC] Overhauled retry block: attempting '{model_name}'", flush=True)
+            collected_chunks = await retrier(call_and_collect)
+            print(f"[DIAGNOSTIC] Model '{model_name}' invocation succeeded.", flush=True)
+            for response in collected_chunks:
+                yield response
+            return  # Success, exit generator
+            
+        except Exception as e:
+            last_exception = e
+            print(f"[DIAGNOSTIC] Model '{model_name}' execution failed after retries: {e}", flush=True)
+            # Proceed to the next model
+            
+    # If all models and retries have failed, yield a valid quantitative status warning report to keep the UI active
+    print("[DIAGNOSTIC] All fallback models and retries exhausted. Yielding graceful fallback report.", flush=True)
+    fallback_text = (
+        "### ⚠️ Quant Orchestrator Service Status\n\n"
+        "**Status:** Temporary Rate Limit / 503 Service Unavailable\n\n"
+        "The primary AI models are experiencing exceptionally high demand. To keep your research session active, "
+        "we have captured this status gracefully.\n\n"
+        "#### How to permanently resolve this:\n"
+        "1. **Set Up Billing:** Go to [Google AI Studio](https://aistudio.google.com/) and click **Set up billing** to transition to the pay-as-you-go tier (which offers high RPM/RPD limits).\n"
+        "2. **Quota Reset:** If you are using the free tier, wait for your daily Requests Per Day (RPD) limits to reset.\n"
+        "3. **Check Keys:** Verify that your `GEMINI_API_KEY` is active and correct in your `.env` file.\n\n"
+        "*Your session states and ARIMA configurations are preserved in `session.db`.*"
+    )
+    fallback_response = LlmResponse(
+        content=types.Content(
+            role="model",
+            parts=[types.Part(text=fallback_text)]
+        ),
+        partial=False,
+        turn_complete=True
+    )
+    yield fallback_response
+
+# Apply monkeypatches to base Gemini class to cover all registry/runtime instances
+Gemini.api_client = patched_api_client
+Gemini._live_api_client = patched_live_api_client
+Gemini._original_generate_content_async = Gemini.generate_content_async
+Gemini.generate_content_async = patched_generate_content_async
+
 
 # Standard ADK local SQLite checkpointer/session service
 session_service = SqliteSessionService(db_path="session.db")
@@ -133,7 +282,7 @@ session_service = SqliteSessionService(db_path="session.db")
 root_agent = Agent(
     name="lead_quant_orchestrator",
     model=Gemini(
-        model="gemini-flash-latest",
+        model="gemini-2.5-flash",
         retry_options=types.HttpRetryOptions(attempts=3),
     ),
 

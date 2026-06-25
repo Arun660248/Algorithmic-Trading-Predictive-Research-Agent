@@ -236,14 +236,40 @@ from app.app_utils.typing import Feedback  # noqa: E402
 class AgentEngineApp(AdkApp):
     def set_up(self) -> None:
         """Initialize the agent engine app with logging and telemetry."""
-        vertexai.init()
-        setup_telemetry()
-        super().set_up()
         if os.environ.get("GEMINI_API_KEY"):
             os.environ["GOOGLE_GENAI_USE_VERTEXAI"] = "False"
+        else:
+            try:
+                vertexai.init()
+            except Exception as e:
+                logging.warning(f"Vertex AI initialization failed: {e}")
+
+        setup_telemetry()
+        super().set_up()
+        
         logging.basicConfig(level=logging.INFO)
-        logging_client = google_cloud_logging.Client()
-        self.logger = logging_client.logger(__name__)
+        
+        class LocalStructLogger:
+            def __init__(self):
+                self.logger = logging.getLogger(__name__)
+            def log_struct(self, info: dict, severity: str = "INFO"):
+                self.logger.info(f"[{severity}] Struct Log: {info}")
+            def info(self, msg, *args, **kwargs):
+                self.logger.info(msg, *args, **kwargs)
+            def warning(self, msg, *args, **kwargs):
+                self.logger.warning(msg, *args, **kwargs)
+            def error(self, msg, *args, **kwargs):
+                self.logger.error(msg, *args, **kwargs)
+
+        if os.environ.get("GEMINI_API_KEY"):
+            self.logger = LocalStructLogger()
+        else:
+            try:
+                logging_client = google_cloud_logging.Client()
+                self.logger = logging_client.logger(__name__)
+            except Exception:
+                self.logger = LocalStructLogger()
+
         if gemini_location:
             os.environ["GOOGLE_CLOUD_LOCATION"] = gemini_location
 

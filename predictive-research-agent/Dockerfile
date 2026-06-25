@@ -19,6 +19,7 @@ COPY frontend/ ./frontend/
 
 # Set environment to run with the synced virtualenv python
 ENV PATH="/app/.venv/bin:$PATH"
+ENV GEMINI_API_KEY=""
 
 # Run as non-root user for security
 RUN groupadd -r agent && useradd -r -g agent agent
